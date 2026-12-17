@@ -2,7 +2,7 @@
 
 ## Run it on Edgegap (this fork)
 
-This fork runs the same Unity Mirror server on [Edgegap](https://edgegap.com) instead of PlayFab Multiplayer Servers (MPS). No SDK is needed on the server, and nothing is pre-provisioned: each server starts on request, near its players, and stops itself when they leave. There is no matchmaker yet: you start a server with [EdgegapAllocatorSample](../EdgegapAllocatorSample/README.md) (or the dashboard) and connect clients to the address it prints.
+This fork runs the same Unity Mirror server on [Edgegap](https://edgegap.com) instead of PlayFab Multiplayer Servers (MPS). No SDK is needed on the server, and nothing is pre-provisioned: each server starts on request, near its players, and stops itself when they leave. There is no matchmaker yet: you start a server with [EdgegapAllocatorSample](../EdgegapAllocatorSample/README.md) (or the API) and connect clients to the address it prints.
 
 | On MPS (GSDK) | On Edgegap |
 | --- | --- |
@@ -23,7 +23,38 @@ Install Unity 2021.3.45f2 with **Linux Build Support** and **Linux Dedicated Ser
 1. **Sign in with Edgegap**, then **Build server**.
 2. **Containerize with Docker**: image name `mps-unity-mirror`, image tag empty (the plugin uses the current UTC time).
 3. Optional local check: run parameters `-p 7777:7777/tcp`, then **Deploy local container**.
-4. **Upload to Edgegap**: application `mps-unity-mirror`, then **Upload image and Create app version**. In the version form: one port named `gameport`, 7777, **TCP** (Mirror's Telepathy transport); 0.5 vCPU / 1 GB; a max duration of 60 minutes; and, if asked, the registry username and token from the dashboard's **Container Registry** page.
+4. **Upload to Edgegap**: skip the plugin's upload form and use the setup script in the next section, which does the same through the Edgegap API.
+
+### Set up with the API
+
+One script does the Edgegap side through the [Edgegap API](https://docs.edgegap.com/), no dashboard needed: it creates your registry, logs in with short-lived credentials, pushes the image the plugin built (step 2), deletes the credentials, then creates the application and a version with one port named `gameport` (`7777`, `TCP`), 0.5 vCPU / 1 GB and a 60-minute maximum. The version name is a UTC timestamp such as `20261217-1530`.
+
+```powershell
+$env:EDGEGAP_API_TOKEN = "token <your API token>"     # dashboard: User Settings > Tokens
+./scripts/edgegap-setup.ps1 -Image <the image the plugin built> -App mps-unity-mirror
+```
+
+On macOS or Linux (needs `curl` and `jq`): `./scripts/edgegap-setup.sh --image <image> --app mps-unity-mirror`. The script is idempotent and only reads the token from the environment; it writes nothing to tracked files. It lives in `scripts/` at the repository root.
+
+<details><summary>The same calls with curl</summary>
+
+```bash
+A="authorization: $EDGEGAP_API_TOKEN"
+# 1. registry (idempotent) and short-lived credentials
+curl -s -X POST https://api.edgegap.com/v3/container-registry -H "$A"
+curl -s -X POST https://api.edgegap.com/v3/container-registry/short-lived-credentials -H "$A" -H 'content-type: application/json' -d '{"label":"mps"}'
+# -> docker login registry.edgegap.com --username <username> --password-stdin   (password = "secret")
+docker tag <image> registry.edgegap.com/<project>/mps-unity-mirror:20261217-1530
+docker push registry.edgegap.com/<project>/mps-unity-mirror:20261217-1530
+curl -s -X DELETE https://api.edgegap.com/v3/container-registry/short-lived-credentials/<id> -H "$A"
+# 2. application and version
+curl -s -X POST https://api.edgegap.com/v1/app -H "$A" -H 'content-type: application/json' -d '{"name":"mps-unity-mirror","is_active":true,"image":"<base64 icon>"}'
+curl -s -X POST https://api.edgegap.com/v1/app/mps-unity-mirror/version -H "$A" -H 'content-type: application/json' -d '{"name":"20261217-1530","is_active":true,"docker_repository":"registry.edgegap.com","docker_image":"<project>/mps-unity-mirror","docker_tag":"20261217-1530","req_cpu":512,"req_memory":1024,"req_video":0,"max_duration":60,"restart_policy":"never","ports":[{"port":7777,"protocol":"TCP","to_check":true,"tls_upgrade":false,"name":"gameport"}]}'
+```
+
+</details>
+
+Prefer clicking? The [Edgegap dashboard](https://app.edgegap.com) offers the same steps.
 
 From the command line (CI, scripted tests):
 
